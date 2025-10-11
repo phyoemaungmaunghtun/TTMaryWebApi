@@ -1,0 +1,6 @@
+@TTMaryWebAPI_HostAddress = http://localhost:5117
+
+GET {{TTMaryWebAPI_HostAddress}}/weatherforecast/
+Accept: application/json
+
+###
