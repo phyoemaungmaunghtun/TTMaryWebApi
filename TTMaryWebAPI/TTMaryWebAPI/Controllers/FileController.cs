@@ -75,6 +75,7 @@ namespace TTMaryWebAPI.Controllers
 
                 var merged = s3Objects
                             .Where(o => o.Key.EndsWith(".pdf", StringComparison.OrdinalIgnoreCase))
+                            .Where(o => o.Key.StartsWith("rainbow-storage/Ebook/Main/", StringComparison.OrdinalIgnoreCase))
                             .Where(o => dbMap.ContainsKey(Path.GetFileName(o.Key))) // ⬅️ filter: must exist in DB
                             .Select(o =>
                             {
@@ -91,7 +92,8 @@ namespace TTMaryWebAPI.Controllers
                                     Author = item.Author,
                                     Publisher = item.Publisher,
                                     PublicationDate = item.PublicationDate,
-                                    Amount = item.Amount
+                                    Amount = item.Amount,
+                                    PreviewPath = item.PreviewPath != null? $"https://{_opt.SpaceName}.sgp1.digitaloceanspaces.com/rainbow-storage/" + item.PreviewPath : null,
                                 };
                             })
                             .ToList();

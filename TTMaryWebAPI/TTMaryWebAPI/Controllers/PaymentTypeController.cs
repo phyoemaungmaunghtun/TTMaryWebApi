@@ -31,6 +31,7 @@ namespace TTMaryWebAPI.Controllers
                     p.Id,
                     p.Type,
                     p.PaymentName,
+                    p.Name,
                     p.PhoneNo,
                     p.BankAccountNo,
                     p.PaymentIconBase64,

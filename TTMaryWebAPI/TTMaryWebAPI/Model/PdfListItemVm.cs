@@ -13,6 +13,8 @@
         public DateTime? PublicationDate { get; set; }
         public decimal? Amount { get; set; }
 
+        public string? PreviewPath { get; set; }
+
 
     }
 

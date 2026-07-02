@@ -1,2 +1,43 @@
-# Visual Studio temporary files
+# Build outputs
+[Bb]in/
+[Oo]bj/
+[Ll]og/
+[Ll]ogs/
+
+# Visual Studio / Rider
 .vs/
+.idea/
+*.suo
+*.user
+*.userosscache
+*.sln.docstates
+*.rsuser
+
+# Publish profiles (machine-specific)
+**/Properties/PublishProfiles/*.pubxml.user
+
+# Local / environment-specific config
+appsettings.Development.json
+appsettings.*.local.json
+secrets.json
+
+# NuGet
+*.nupkg
+**/packages/*
+!**/packages/build/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Test / coverage
+TestResults/
+coverage/
+*.coverage
+*.coveragexml
+
+# ASP.NET Scaffolding
+ScaffoldingReadMe.txt
+
+# JetBrains Rider
+*.sln.iml

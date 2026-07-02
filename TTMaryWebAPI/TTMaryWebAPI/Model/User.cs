@@ -115,6 +115,8 @@ namespace TTMaryWebAPI.Model
         public DateTime? UploadedDate { get; set; }
 
         public bool? IsPopular { get; set; }
+
+        public string? PreviewPath { get; set; }
     }
 
     [Table("PROMOCODE")]
@@ -139,12 +141,28 @@ namespace TTMaryWebAPI.Model
         public decimal Amount { get; set; }
         public int? PromoCodeId { get; set; }
 
+        public bool is_freevideo { get; set; }
+
         //public PromoCode PromoCode { get; set; }
     }
+
+    [Table("SUBITEM")]
+    public class SubItem
+    {
+        public Guid Id { get; set; }
+        public Guid ParentItemId { get; set; }  // ✅ change from string to Guid
+        public string FileName { get; set; }
+        public string Path { get; set; }
+        public string Title { get; set; }
+        public DateTime UploadedDate { get; set; }
+    }
+
 
     [Table("TOPUP")]
     public class Topup
     {
+        [Key]
+        [DatabaseGenerated(DatabaseGeneratedOption.Identity)]
         public int Id { get; set; }
         public string? UserId { get; set; }
         public string? UploadedImage { get; set; } // Path or file name
@@ -172,6 +190,7 @@ namespace TTMaryWebAPI.Model
         [StringLength(500)]
         public string Question { get; set; }
 
+        public string? Description { get; set; }
         public string? ImagePath { get; set; } // optional image URL (stored in DigitalOcean)
 
         public DateTime CreatedDate { get; set; } = DateTime.UtcNow;

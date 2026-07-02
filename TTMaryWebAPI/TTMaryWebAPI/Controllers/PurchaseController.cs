@@ -55,7 +55,12 @@ namespace TTMaryWebAPI.Controllers
             //decimal? totalTopup = await _context.Topups
             //    .Where(t => t.UserId == request.UserId && t.ApprovedDate != null)
             //    .SumAsync(t => (decimal?)t.Amount) ?? 0;
+            Item item = await _context.Items.FirstOrDefaultAsync(u => u.Id.ToString() == request.ItemId);
 
+            if (item == null)
+            {
+                return BadRequest(new { success = false, message = "File/Video does not exist." });
+            }
 
             AppUser user = await _context.AppUsers
                 .FirstOrDefaultAsync(u => u.UserId.ToString() == request.UserId);

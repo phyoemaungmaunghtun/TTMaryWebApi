@@ -29,15 +29,14 @@ namespace TTMaryWebAPI.Controllers
         //}
 
         [HttpGet("GetVideoList")]
-        public async Task<ActionResult<PagedResult<VideoFileDto>>> GetVideoList(bool? isPopular,
-                     [FromQuery] int pageNum)          // 👈 only page number is client-supplied
+        public async Task<ActionResult<PagedResult<VideoFileDto>>> GetVideoList(bool? isPopular, [FromQuery] int pageNum)
         {
-            const int pageSize = 10;              // 👈 fixed page size
+            const int pageSize = 10;
 
             try
             {
                 // ------------------------------------------------------------------
-                // 1.  List objects from Spaces
+                // 1. List all objects from DigitalOcean Spaces
                 // ------------------------------------------------------------------
                 using var client = new AmazonS3Client(
                     _opt.SpacesAccessKey,
@@ -57,65 +56,117 @@ namespace TTMaryWebAPI.Controllers
                 var s3Objects = resp.S3Objects ?? new List<S3Object>();
 
                 // ------------------------------------------------------------------
-                // 2.  Filter by DB entries
+                // 2. Get allowed videos from DB
                 // ------------------------------------------------------------------
-                var allowed = isPopular == true ? await _context.Items.Where(W => W.IsPopular == true).OrderByDescending(O => O.UploadedDate)
-                                            .Select(i => i.FileName)
-                                            .ToListAsync() : await _context.Items.OrderByDescending(O => O.UploadedDate)
-                                            .Select(i => i.FileName)
-                                            .ToListAsync();
+                var allowedQuery = _context.Items
+                    .OrderByDescending(o => o.UploadedDate)
+                    .AsQueryable();
 
+                if (isPopular == true)
+                    allowedQuery = allowedQuery.Where(w => w.IsPopular == true);
+
+                var allowedItems = await allowedQuery.ToListAsync();
+                var allowedFileNames = allowedItems.Select(i => i.FileName).ToList();
+
+                // ------------------------------------------------------------------
+                // 3. Merge S3 + DB
+                // ------------------------------------------------------------------
                 var merged = s3Objects
-                    .Where(o => IsVideo(o.Key))
-                    .Where(o => allowed.Contains(Path.GetFileName(o.Key)))
-                    .Select(o =>
-                    {
-                        var fileName = Path.GetFileName(o.Key);
-                        var item = _context.Items.FirstOrDefault(i => i.FileName == fileName);
+                 .Where(o => IsVideo(o.Key))
+                 .Where(o => allowedFileNames.Contains(Path.GetFileName(o.Key)))
+                 .Select(o =>
+                 {
+                     var fileName = Path.GetFileName(o.Key);
+                     var item = allowedItems.FirstOrDefault(i => i.FileName == fileName);
 
-                        return new VideoFileDto
-                        {
-                            Key = o.Key,
-                            FileName = fileName,
-                            Url = $"{_opt.Endpoint}/{o.Key}",
-                            SizeBytes = o.Size ?? 0,
-                            LastModified = o.LastModified ?? DateTime.MinValue,
-                            ItemId = item?.Id,
-                            Type = item?.Type,
-                            Price = item?.Amount,
-                            Description = item?.Description,
-                            Tags = item?.Tags,
-                            Category = item?.Category,
-                            Title = item?.Title,
-                            Visibility = item?.Visibility
-                        };
-                    })
-                    .OrderBy(v => v.FileName)
+                     return new VideoFileDto
+                     {
+                         Key = o.Key,
+                         FileName = fileName,
+                         Url = $"{_opt.Endpoint}/{o.Key}",
+                         SizeBytes = o.Size ?? 0,
+                         LastModified = o.LastModified ?? DateTime.MinValue,
+                         UploadedDate = item?.UploadedDate,
+                         ItemId = item?.Id,
+                         Type = item?.Type,
+                         Price = item?.Amount,
+                         Description = item?.Description,
+                         Tags = item?.Tags,
+                         Category = item?.Category,
+                         Title = item?.Title,
+                         Visibility = item?.Visibility
+                     };
+                 })
+                 .OrderByDescending(v => v.UploadedDate ?? DateTime.MinValue)
+                 .ToList();
+
+                // ------------------------------------------------------------------
+                // 4. Attach SubVideos for each parent video
+                // ------------------------------------------------------------------
+                var parentIds = merged
+                    .Where(v => v.ItemId.HasValue)
+                    .Select(v => v.ItemId.Value)
                     .ToList();
 
-                // ---------------- 3. Pagination ----------------
-                int totalItems = merged.Count;               // 6 videos
-                int totalPages = (int)Math.Ceiling(totalItems / (double)pageSize); // 1
+                var subVideos = await _context.SubItems
+                    .Where(s => parentIds.Contains(s.ParentItemId))
+                    .ToListAsync();
 
-                // Keep pageNum ≥ 1, but do NOT clamp it down to totalPages
+                foreach (var video in merged)
+                {
+                    if (video.ItemId.HasValue)
+                    {
+                        //var subs = subVideos
+                        //    .Where(s => s.ParentItemId == video.ItemId.Value)
+                        //    .Select(s => new SubVideoDto
+                        //    {
+                        //        Id = s.Id,
+                        //        Title = s.Title,
+                        //        FileName = s.FileName,
+                        //        Url = $"{_opt.Endpoint}/rainbow-storage/{s.Path}"
+                        //    })
+                        //    .ToList();
+
+                        var subs = subVideos
+                            .Where(s => s.ParentItemId == video.ItemId.Value)
+                            .OrderBy(s => s.UploadedDate)
+                            .Select(s => new SubVideoDto
+                            {
+                                Id = s.Id,
+                                Title = s.Title,
+                                FileName = s.FileName,
+                                Url = $"{_opt.Endpoint}/rainbow-storage/{s.Path}"
+                            })
+                            .ToList();
+
+                        video.SubVideos = subs;
+                    }
+                }
+
+                // ------------------------------------------------------------------
+                // 5. Pagination
+                // ------------------------------------------------------------------
+                int totalItems = merged.Count;
+                int totalPages = (int)Math.Ceiling(totalItems / (double)pageSize);
                 pageNum = pageNum < 1 ? 1 : pageNum;
 
-                // pageNum = 2  →  skip = 10, take = 10  →  empty list
                 var pagedData = merged
                     .Skip((pageNum - 1) * pageSize)
                     .Take(pageSize)
                     .ToList();
 
-                // -------------- 4. Build result ---------------
+                // ------------------------------------------------------------------
+                // 6. Return PagedResult
+                // ------------------------------------------------------------------
                 var result = new PagedResult<VideoFileDto>
                 {
                     PageInfo = new PageInfo
                     {
-                        pageNum = pageNum,        // stays 2
-                        pageCount = pageSize,       // 10
-                        totalCount = totalItems      // 6
+                        pageNum = pageNum,
+                        pageCount = totalPages,
+                        totalCount = totalItems
                     },
-                    Data = pagedData                // empty when pageNum > totalPages
+                    Data = pagedData
                 };
 
                 return Ok(result);
@@ -129,7 +180,6 @@ namespace TTMaryWebAPI.Controllers
                 return StatusCode(500, $"Internal error: {ex.Message}");
             }
         }
-
 
 
         //[HttpGet("GetVideoList")]

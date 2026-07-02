@@ -86,11 +86,22 @@ namespace TTMaryWebAPI.Controllers
                 IsSubscriber = "N",
                 CreatedOn = DateTime.Now,
                 ModifiedOn = DateTime.Now,
-                Status = "ACTIVE"
+                Status = "ACTIVE",
+                Cash_Balance = 5000
             };
 
             _context.AppUsers.Add(newUser);
             _context.SaveChanges();
+
+            //var defaultTopup = new Topup
+            //{
+            //    UserId = newUser.UserId.ToString(),
+            //    UploadedDate = ,
+            //    Amount = 5000
+            //};
+
+            //_context.Topups.Add(defaultTopup);
+            //_context.SaveChanges();
 
             return Ok(new RegisterResponse
             {
@@ -106,14 +117,18 @@ namespace TTMaryWebAPI.Controllers
         {
             try
             {
+                // ------------------------------------------------------------------
                 // 1. Get User Info
+                // ------------------------------------------------------------------
                 var user = await _context.AppUsers
                     .FirstOrDefaultAsync(u => u.UserId.ToString() == userId);
 
                 if (user == null)
                     return NotFound("User not found.");
 
+                // ------------------------------------------------------------------
                 // 2. Get Purchases
+                // ------------------------------------------------------------------
                 var purchases = await _context.Purchases
                     .Where(p => p.UserId == userId)
                     .ToListAsync();
@@ -121,18 +136,20 @@ namespace TTMaryWebAPI.Controllers
                 var fileIds = purchases.Select(p => p.FileId).Distinct().ToList();
 
                 var items = await _context.Items
-                                    .Where(i => fileIds.Contains(i.Id.ToString()))
-                                    .ToListAsync();
+                    .Where(i => fileIds.Contains(i.Id.ToString()))
+                    .ToListAsync();
 
                 var pending = await _context.Topups
-                    .Where(p => p.UserId == userId && p.Status == "Pending").ToListAsync();
+                    .Where(p => p.UserId == userId && p.Status == "Pending")
+                    .ToListAsync();
 
-                //decimal PendingAmount = pending.Count > 0 ? pending.Sum(p => p.Amount) : 0;
-                bool isPending = pending.Count > 0 ? true : false;
+                bool isPending = pending.Any();
 
                 var itemMap = items.ToDictionary(i => i.FileName, i => i);
 
-                // 3. Connect to S3 and list objects
+                // ------------------------------------------------------------------
+                // 3. Connect to S3
+                // ------------------------------------------------------------------
                 using var client = new AmazonS3Client(
                     _opt.SpacesAccessKey,
                     _opt.SpacesSecretKey,
@@ -150,6 +167,17 @@ namespace TTMaryWebAPI.Controllers
 
                 var s3Objects = resp.S3Objects ?? new List<S3Object>();
 
+                // ------------------------------------------------------------------
+                // 4. Load SubVideos from DB
+                // ------------------------------------------------------------------
+                var parentIds = items.Select(i => i.Id).ToList();
+
+                var subVideos = await _context.SubItems
+                    .Where(s => parentIds.Contains(s.ParentItemId))
+                    .ToListAsync();
+                // ------------------------------------------------------------------
+                // 5. Build Video List with SubVideos (✅ corrected)
+                // ------------------------------------------------------------------
                 var videoList = s3Objects
                     .Where(o => IsVideo(o.Key))
                     .Select(o =>
@@ -160,70 +188,85 @@ namespace TTMaryWebAPI.Controllers
                         if (item?.Type != "Video")
                             return null;
 
+                        // ✅ Use Path from SubItem table (e.g. "Video/Sub/Day1.mp4")
+                        var subs = subVideos
+                            .Where(s => s.ParentItemId == item.Id)
+                            .Select(s => new
+                            {
+                                s.Id,
+                                s.Title,
+                                s.FileName,
+                                Path = s.Path, // store key as-is
+                                Url = $"{_opt.Endpoint}/{s.Path}" // ✅ build real DigitalOcean URL
+                            })
+                            .ToList();
+
                         return new
                         {
                             Key = o.Key,
-                            FileName = fileName,
-                            Url = $"{_opt.Endpoint}/{o.Key}",
-                            SizeBytes = o.Size ?? 0,
-                            LastModified = o.LastModified ?? DateTime.MinValue,
+                          //  FileName = fileName,
+                           // Url = $"{_opt.Endpoint}/{o.Key}",
+                            //PreviewPath = item.PreviewPath != null? $"https://{_opt.SpaceName}.sgp1.digitaloceanspaces.com/rainbow-storage/" + item.PreviewPath: null,
+                         //   SizeBytes = o.Size ?? 0,
+                          //  LastModified = o.LastModified ?? DateTime.MinValue,
                             ItemId = item?.Id,
-                            Type = item?.Type,
-                            Price = item?.Amount,
-                            Description = item?.Description,
-                            Tags = item?.Tags,
-                            Category = item?.Category,
-                            Title = item?.Title,
-                            Visibility = item?.Visibility
+                          //  Type = item?.Type,
+                          //  Price = item?.Amount,
+                       //     Description = item?.Description,
+                        //    Tags = item?.Tags,
+                          //  Category = item?.Category,
+                        //    Title = item?.Title,
+                        //    Visibility = item?.Visibility,
+                        //    SubVideoList = subs // ✅ include full path + URL
                         };
                     })
                     .Where(v => v != null)
                     .ToList();
 
-                // 4. EbookList (from Items only)
-                //var ebookList = items
-                //    .Where(i => i.Type == "Ebook")
-                //    .Select(i => new
-                //    {
-                //        i.Id,
-                //        i.Title,
-                //        i.Amount,
-                //        i.Author,
-                //        i.Publisher,
-                //        i.PublicationDate
-                //    })
-                //    .ToList();
+                // ------------------------------------------------------------------
+                // 6. Build Ebook List
+                // ------------------------------------------------------------------
                 var ebookList = s3Objects
-                  .Where(o => IsEbook(o.Key))
-                  .Select(o =>
-                  {
-                      var fileName = Path.GetFileName(o.Key);
-                      itemMap.TryGetValue(fileName, out var item);
+                    .Where(o => o.Key.StartsWith("rainbow-storage/Ebook/Main/", StringComparison.OrdinalIgnoreCase)) // ✅ Only Ebook/Main folder
+                    .Where(o => IsEbook(o.Key))
+                    .Select(o =>
+                    {
+                        var fileName = Path.GetFileName(o.Key);
+                        itemMap.TryGetValue(fileName, out var item);
 
-                      if (item?.Type != "Ebook")
-                          return null;
+                        if (item?.Type != "Ebook")
+                            return null;
 
-                      return new
-                      {
-                          Key = o.Key,
-                          FileName = fileName,
-                          Url = $"{_opt.Endpoint}/{o.Key}",
-                          SizeBytes = o.Size ?? 0,
-                          LastModified = o.LastModified ?? DateTime.MinValue,
-                          ItemId = item?.Id,
-                          Type = item?.Type,
-                          Price = item?.Amount,
-                          Description = item?.Description,
-                          Tags = item?.Tags,
-                          Category = item?.Category,
-                          Title = item?.Title,
-                          Visibility = item?.Visibility
-                      };
-                  })
-                  .Where(v => v != null)
-                  .ToList();
+                        return new
+                        {
+                            Key = o.Key,
+                           // FileName = fileName,
+                          //  PreviewPath = item.PreviewPath != null
+                            //    ? $"https://{_opt.SpaceName}.sgp1.digitaloceanspaces.com/rainbow-storage/" + item.PreviewPath
+                             //   : null,
+                          //  Url = $"{_opt.Endpoint}/{o.Key}",
+                         //   SizeBytes = o.Size ?? 0,
+                          //  LastModified = o.LastModified ?? DateTime.MinValue,
+                            ItemId = item?.Id
+                         //   Type = item?.Type,
+                         //   Price = item?.Amount,
+                         //   Description = item?.Description,
+                          //  Tags = item?.Tags,
+                          //  Category = item?.Category,
+                         //   Title = item?.Title,
+                           // Visibility = item?.Visibility
+                        };
+                    })
+                    .Where(v => v != null)
+                    .ToList();
 
-                // 5. Return Profile
+                AppVersion appversion = await _context.AppVersions
+                   .FirstOrDefaultAsync();
+
+                string version = appversion != null? appversion.Version : "";
+                // ------------------------------------------------------------------
+                // 7. Return Combined User Profile
+                // ------------------------------------------------------------------
                 return Ok(new
                 {
                     UserName = user.UserName,
@@ -233,7 +276,8 @@ namespace TTMaryWebAPI.Controllers
                     TopupAmount = user.Cash_Balance,
                     IsPending = isPending,
                     VideoList = videoList,
-                    EbookList = ebookList
+                    EbookList = ebookList,
+                    CurrentAppVestion = version
                 });
             }
             catch (Exception ex)
@@ -241,6 +285,7 @@ namespace TTMaryWebAPI.Controllers
                 return BadRequest(ex.Message);
             }
         }
+
 
         [HttpPost("UpdateUserProfile/{userId}")]
         public async Task<IActionResult> UpdateUserProfile(string userId, [FromBody] UpdateUserProfileDto model)
@@ -331,6 +376,19 @@ namespace TTMaryWebAPI.Controllers
         {
             var ext = Path.GetExtension(key).ToLowerInvariant();
             return ext is ".pdf";
+        }
+
+        [HttpGet("GetAppInfo")]
+        public async Task<IActionResult> GetAppInfo()
+        {
+            var latest = await _context.AppVersions
+                .OrderByDescending(v => v.CreatedOn)
+                .FirstOrDefaultAsync();
+
+            if (latest == null)
+                return NotFound("No version found.");
+
+            return Ok(latest);
         }
     }
 }

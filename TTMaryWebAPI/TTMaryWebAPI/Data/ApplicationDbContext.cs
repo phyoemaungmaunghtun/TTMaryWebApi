@@ -28,11 +28,16 @@ namespace TTMaryWebAPI.Data
 
         public DbSet<Item> Items { get; set; }
 
+        public DbSet<SubItem> SubItems { get; set; }
+
         public DbSet<Topup> Topups { get; set; }
 
         public DbSet<PsychoQuestion> PsychoQuestions { get; set; }
 
         public DbSet<PsychoAnswer> PsychoAnswers { get; set; }
+
+        public DbSet<AppVersion> AppVersions { get; set; }
+
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             base.OnModelCreating(modelBuilder);

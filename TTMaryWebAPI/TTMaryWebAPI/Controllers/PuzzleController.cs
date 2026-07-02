@@ -59,6 +59,7 @@ namespace TTMaryWebAPI.Controllers
                 {
                     Id = q.Id,
                     Title = q.Question,
+                    Description = q.Description,
                     ImageUrl = GetS3UrlIfExists(s3Objects, q.ImagePath),
                     AnswerCount = q.Answers?.Count ?? 0,
                     CreatedDate = q.CreatedDate,
